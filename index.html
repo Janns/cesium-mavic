@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Simulasi Drone DJI Mavic 3 di CesiumJS</title>
+  
+  <!-- Pastikan jalur file .js dan .css lengkap seperti di bawah ini -->
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.148.1/Build/Cesium/Cesium.js"></script>
+  <link href="https://cesium.com/downloads/cesiumjs/releases/1.148.1/Build/Cesium/Widgets/widgets.css" rel="stylesheet" />
+  
+  <style>
+    html, body, #cesiumContainer { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <div id="cesiumContainer"></div>
+
+  
+<script>
+    // Opsional: masukkan token Cesium ion Anda jika perlu citra satelit/terrain ion
+    // Cesium.Ion.defaultAccessToken = 'TOKEN_CESIUM_ION_ANDA';
+
+    const viewer = new Cesium.Viewer("cesiumContainer", {
+      shouldAnimate: true,
+    });
+
+    // 1. Pengaturan Waktu Simulasi (60 detik)
+    const startTime = Cesium.JulianDate.fromDate(new Date());
+    const stopTime = Cesium.JulianDate.addSeconds(startTime, 60, new Cesium.JulianDate());
+
+    viewer.clock.startTime = startTime.clone();
+    viewer.clock.stopTime = stopTime.clone();
+    viewer.clock.currentTime = startTime.clone();
+    viewer.clock.clockRange = Cesium.ClockRange.LOOP_STOP;
+    viewer.clock.multiplier = 1;
+
+    // 2. Titik Rute Terbang (Waypoint)
+    const ruteTerbang = [];
+    const radius = 5000; // 5 km
+    const centerLon = 106.7972;
+    const centerLat = -6.5971;
+    const numWaypoints = 20;
+    const timePerWaypoint = 60 / numWaypoints;
+
+    for (let i = 0; i < numWaypoints; i++) {
+      const angle = (i / numWaypoints) * 2 * Math.PI;
+      const lon = centerLon + (radius * Math.cos(angle)) / 111320; // 111320 adalah konstanta untuk mengubah meter ke derajat
+      const lat = centerLat + (radius * Math.sin(angle)) / (111320 * Math.cos(centerLat * Math.PI / 180));
+      const altitude = 120 + Math.sin(i / numWaypoints * Math.PI) * 500; // Naik-turun ketinggian
+      ruteTerbang.push({ waktu: i * timePerWaypoint, lon: lon, lat: lat, alt: altitude });
+    }
+
+    const positionProperty = new Cesium.SampledPositionProperty();
+    ruteTerbang.forEach((titik) => {
+      const time = Cesium.JulianDate.addSeconds(startTime, titik.waktu, new Cesium.JulianDate());
+      const position = Cesium.Cartesian3.fromDegrees(titik.lon, titik.lat, titik.alt);
+      positionProperty.addSample(time, position);
+    });
+
+    positionProperty.setInterpolationOptions({
+      interpolationDegree: 2,
+      interpolationAlgorithm: Cesium.HermitePolynomialApproximation,
+    });
+
+    // 3. Orientasi Drone + Koreksi 180 Derajat agar Menghadap ke Depan
+    const velocityOrientation = new Cesium.VelocityOrientationProperty(positionProperty);
+    const koreksiHadap = Cesium.Quaternion.fromAxisAngle(Cesium.Cartesian3.UNIT_Z, Math.PI);
+
+    const orientationProperty = new Cesium.CallbackProperty((time, result) => {
+      const orientation = velocityOrientation.getValue(time, result);
+      if (!orientation) return undefined;
+      return Cesium.Quaternion.multiply(orientation, koreksiHadap, new Cesium.Quaternion());
+    }, false);
+
+    // 4. Fungsi Putaran Baling-Baling (Rad/detik)
+    function buatRotasiBalingBaling(kecepatanPutar) {
+      return new Cesium.NodeTransformationProperty({
+        rotation: new Cesium.CallbackProperty((time) => {
+          const detik = Cesium.JulianDate.secondsDifference(time, startTime);
+          const sudut = (detik * kecepatanPutar) % (2 * Math.PI);
+          // Memutar node pada sumbu Z lokalnya
+          return Cesium.Quaternion.fromAxisAngle(Cesium.Cartesian3.UNIT_Z, sudut);
+        }, false),
+      });
+    }
+
+    // 5. Tambahkan Entity Drone ke Scene
+    const droneEntity = viewer.entities.add({
+      name: "DJI Mavic 3 Classic",
+      availability: new Cesium.TimeIntervalCollection([
+        new Cesium.TimeInterval({ start: startTime, stop: stopTime }),
+      ]),
+      position: positionProperty,
+      orientation: orientationProperty,
+      model: {
+        uri: "./dji_mavic_3.glb", // Pastikan nama file sesuai dengan hasil ekspor Anda
+        scale: 1.0,
+        minimumPixelSize: 64,
+        // Menggerakkan keempat baling-baling (arah putaran bersilangan seperti drone asli)
+        nodeTransformations: {
+          "L_Front_propeler": buatRotasiBalingBaling(45),
+          "R_Front_propeler": buatRotasiBalingBaling(-45),
+          "L_Back_Propeler":  buatRotasiBalingBaling(-45),
+          "R_Back_Propeler":  buatRotasiBalingBaling(45),
+        },
+      },
+      path: {
+        resolution: 1,
+        material: new Cesium.PolylineGlowMaterialProperty({
+          glowPower: 0.2,
+          color: Cesium.Color.CYAN,
+        }),
+        width: 5,
+      },
+    });
+
+    viewer.trackedEntity = droneEntity;
+  </script>  
+
+</body>
+</html>
+
